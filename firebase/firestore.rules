@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function me() { return get(/databases/$(database)/documents/users/$(uid())).data; }
+    function isActive() { return signedIn() && me().status == 'active'; }
+    function isVerified() { return isActive() && request.auth.token.email_verified == true; }
+    function isStaff() { return isActive() && me().role in ['librarian', 'admin']; }
+    function isAdmin() { return isActive() && me().role == 'admin'; }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function shortText(value, max) { return value is string && value.size() <= max; }
+
+    // ---------- users: private, one document per Firebase Auth UID ----------
+    match /users/{userId} {
+      allow read: if signedIn() && (uid() == userId || isAdmin());
+      allow create: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['displayName', 'email', 'phone', 'city', 'photoURL', 'role', 'status', 'createdAt'])
+        && request.resource.data.role == 'member'
+        && request.resource.data.status == 'active'
+        && request.resource.data.email == request.auth.token.email
+        && shortText(request.resource.data.displayName, 60)
+        && request.resource.data.createdAt == request.time;
+      // role and status can only be changed by the Express server (Admin SDK).
+      allow update: if isActive() && uid() == userId
+        && changedOnly(['displayName', 'phone', 'city', 'photoURL', 'updatedAt'])
+        && shortText(request.resource.data.displayName, 60);
+      allow delete: if false;
+    }
+
+    // ---------- publicProfiles: the safe part of a user that others may see ----------
+    match /publicProfiles/{userId} {
+      allow read: if isActive();
+      allow create: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'city', 'bio', 'availability', 'ratingAvg', 'ratingCount'])
+        && request.resource.data.ratingAvg == 0 && request.resource.data.ratingCount == 0
+        && shortText(request.resource.data.displayName, 60);
+      allow update: if isActive() && uid() == userId
+        && changedOnly(['displayName', 'photoURL', 'city', 'bio', 'availability'])
+        && shortText(request.resource.data.displayName, 60)
+        && shortText(request.resource.data.bio, 500);
+      allow delete: if false;
+    }
+
+    // ---------- catalogue ----------
+    match /categories/{id} {
+      allow read: if isActive();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['name', 'active', 'createdAt'])
+        && shortText(request.resource.data.name, 40) && request.resource.data.active is bool;
+      // The name is copied into each book, so it is fixed after creation.
+      allow update: if isStaff() && changedOnly(['active']) && request.resource.data.active is bool;
+      allow delete: if isStaff();
+    }
+    // Books are written by the server so that HTML is sanitised and the
+    // search vector always matches the text.
+    match /books/{id} {
+      allow read: if isActive()
+        && (resource.data.status != 'hidden' || resource.data.ownerId == uid() || isStaff());
+      allow write: if false;
+    }
+    match /announcements/{id} { allow read: if isActive(); allow write: if false; }
+    match /reviews/{id} { allow read: if isActive(); allow write: if false; }
+
+    // ---------- lending workflow (state changes only through the server) ----------
+    match /loans/{id} {
+      allow read: if isActive() && (uid() in resource.data.participants || isStaff());
+      allow write: if false;
+    }
+    match /meetups/{id} {
+      allow read: if isActive() && (uid() in resource.data.participants || isStaff());
+      allow write: if false;
+    }
+    match /payments/{id} {
+      allow read: if isActive() && (uid() in resource.data.participants || isAdmin());
+      allow write: if false;
+    }
+
+    // ---------- chat ----------
+    match /conversations/{cid} {
+      function conv() { return get(/databases/$(database)/documents/conversations/$(cid)).data; }
+      function inConversation() { return isActive() && uid() in conv().participants; }
+
+      allow read: if isActive() && uid() in resource.data.participants;
+      allow update: if isActive() && uid() in resource.data.participants
+        && changedOnly(['lastMessage', 'unread', 'lastReadAt', 'deliveredAt', 'updatedAt'])
+        && request.resource.data.unread.keys().hasOnly(resource.data.participants)
+        // Nobody can fake the other person's "read" or "delivered" ticks.
+        && request.resource.data.lastReadAt.diff(resource.data.lastReadAt).affectedKeys().hasOnly([uid()])
+        && request.resource.data.deliveredAt.diff(resource.data.deliveredAt).affectedKeys().hasOnly([uid()]);
+      allow create, delete: if false;
+
+      match /messages/{mid} {
+        function validAttachment(a) {
+          return a == null || (
+            get(/databases/$(database)/documents/files/$(a.fileId)).data.ownerId == uid()
+            && get(/databases/$(database)/documents/files/$(a.fileId)).data.conversationId == cid
+            && get(/databases/$(database)/documents/files/$(a.fileId)).data.status == 'ready');
+        }
+        allow read: if inConversation();
+        allow create: if inConversation() && isVerified()
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'attachment', 'createdAt', 'editedAt', 'deleted'])
+          && request.resource.data.senderId == uid()
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.deleted == false
+          && request.resource.data.editedAt == null
+          && shortText(request.resource.data.text, 2000)
+          && (request.resource.data.text.size() > 0 || request.resource.data.attachment != null)
+          && validAttachment(request.resource.data.attachment);
+        // Sender may edit the text, or soft-delete (which clears the content).
+        allow update: if inConversation() && resource.data.senderId == uid() && resource.data.deleted == false
+          && ((changedOnly(['text', 'editedAt'])
+                && shortText(request.resource.data.text, 2000) && request.resource.data.text.size() > 0
+                && request.resource.data.editedAt == request.time)
+              || (changedOnly(['text', 'attachment', 'deleted'])
+                && request.resource.data.deleted == true
+                && request.resource.data.text == '' && request.resource.data.attachment == null));
+        allow delete: if false;
+      }
+      // Shared whiteboard: one document per shape, so two people drawing at
+      // once never overwrite each other.
+      match /shapes/{sid} {
+        allow read, delete: if inConversation();
+        allow create, update: if inConversation() && isVerified()
+          && request.resource.data.keys().hasOnly(['json', 'by', 'updatedAt'])
+          && request.resource.data.by == uid()
+          && shortText(request.resource.data.json, 60000);
+      }
+    }
+
+    // ---------- personal ----------
+    match /notifications/{id} {
+      allow read, delete: if isActive() && resource.data.userId == uid();
+      allow update: if isActive() && resource.data.userId == uid() && changedOnly(['read'])
+        && request.resource.data.read is bool;
+      allow create: if false;
+    }
+    match /files/{id} {
+      allow read: if isActive() && resource.data.ownerId == uid();
+      allow write: if false;
+    }
+
+    // ---------- moderation ----------
+    match /reports/{id} {
+      allow read: if isActive() && (resource.data.reporterId == uid() || isStaff());
+      allow create: if isVerified()
+        && request.resource.data.keys().hasOnly(['reporterId', 'targetType', 'targetId', 'targetLabel', 'reason', 'status', 'createdAt'])
+        && request.resource.data.reporterId == uid()
+        && request.resource.data.targetType in ['book', 'user']
+        && shortText(request.resource.data.reason, 500) && request.resource.data.reason.size() > 4
+        && shortText(request.resource.data.targetLabel, 200)
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /activity/{id} { allow read: if isStaff(); allow write: if false; }
+
+    // bookVectors, meetupSlots and everything else: server only.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
