@@ -10,7 +10,7 @@ Students buy books they read once, while others cannot afford the same titles. C
 | `docs/` | Project report, API documentation, Postman collection |
 
 ## 1. What you need
-- Node.js 20 or newer
+- Node.js 24.12 or newer
 - Free accounts: [Firebase](https://console.firebase.google.com), [Cloudinary](https://cloudinary.com), [Expo](https://expo.dev), [Render](https://render.com), [Vercel](https://vercel.com)
 - For payments: a [Paddle sandbox](https://sandbox-vendors.paddle.com/signup) account (sandbox keys only, never the live site)
 - For maps: a free [Maps Demo Key](https://developers.google.com/maps/demo-key) (no card, 100 requests a day per API), or a [Google Cloud](https://console.cloud.google.com) project with billing enabled
