@@ -11,7 +11,7 @@ Students buy books they read once, while others cannot afford the same titles. C
 
 ## 1. What you need
 - Node.js 24.12 or newer
-- Free accounts: [Firebase](https://console.firebase.google.com), [Cloudinary](https://cloudinary.com), [Expo](https://expo.dev), [Render](https://render.com), [Vercel](https://vercel.com)
+- Free accounts: [Firebase](https://console.firebase.google.com), [Cloudinary](https://cloudinary.com), [Expo](https://expo.dev), [Railway](https://railway.com), [Vercel](https://vercel.com)
 - For payments: a [Paddle sandbox](https://sandbox-vendors.paddle.com/signup) account (sandbox keys only, never the live site)
 - For maps: a free [Maps Demo Key](https://developers.google.com/maps/demo-key) (no card, 100 requests a day per API), or a [Google Cloud](https://console.cloud.google.com) project with billing enabled
 
@@ -79,9 +79,11 @@ npm run test:api
 The last two start the Firebase emulators and need Java 21. They never touch your real project.
 
 ## 7. Deployment
-**Server on Render:** *New > Web Service*, choose this repository, root directory `server`, build `npm install`, start `npm start`. Add the variables from `server/.env.example` (not `PORT` or `SEED_PASSWORD`). Set `ALLOWED_ORIGINS` and `APP_URL` to your Vercel address. The free plan sleeps when unused, so open the site a minute before a demonstration.
+**Live:** website https://cherry-lending-mobile.vercel.app, server https://cherry-lending-production.up.railway.app/health
 
-**Website on Vercel:** import the repository, root directory `mobile`. Build settings are in `mobile/vercel.json`. Add the variables from `mobile/.env.example`, with `EXPO_PUBLIC_API_URL` set to your Render address. Then add your Vercel domain in *Firebase > Authentication > Settings > Authorized domains*.
+**Server on Railway (no payment card needed for the trial):** create an empty service, set *Root Directory* to `/server`, connect this repository and add the variables from `server/.env.example` (not `PORT` or `SEED_PASSWORD`). Set `ALLOWED_ORIGINS` and `APP_URL` to your Vercel address and `SERVER_URL` to the Railway address. Generate a domain under *Settings > Networking* and give it the port shown in the log.
+
+**Website on Vercel:** import the repository, root directory `mobile`. Build settings are in `mobile/vercel.json`. Add the variables from `mobile/.env.example`, with `EXPO_PUBLIC_API_URL` set to your Railway address. Then add your Vercel domain in *Firebase > Authentication > Settings > Authorized domains*.
 
 **Android APK:**
 ```
